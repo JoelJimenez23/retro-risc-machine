@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# rrm — Retro RISC Machine: one command to walk through every level.
+#
+#   SOFTWARE LEVEL (no hardware needed)
+#     ./rrm list                     available programs and their size
+#     ./rrm asm   <prog>             C -> assembly (prints the .s)
+#     ./rrm bin   <prog>             assembly -> binary, field by field
+#
+#   SIMULATED HARDWARE (Verilator)
+#     ./rrm run   <prog>             runs the SoC in Verilator with an SDL2 window
+#     ./rrm sim   <board> <prog>     simulates the BOARD from its VGA pins -> PNG
+#
+#   REAL HARDWARE (Quartus + FPGA)
+#     ./rrm check   <board>          checks pins / device / revision
+#     ./rrm prog    <board> <prog>   only generates memfile.mif (for the Quartus GUI)
+#     ./rrm synth   <board> <prog>   compiles the program and synthesizes the .sof
+#     ./rrm program <board>          loads the already-synthesized .sof into the FPGA
+#     ./rrm fpga    <board> <prog>   synth + program, all at once
+#
+#     ./rrm clean                    deletes everything generated in out/
+#
+# <prog> can be:
+#   - the name of an example:           dvd, cube, tiles ...  (compiler-c-risc/examples/)
+#   - the name of one of your programs: my_game               (playground/my_game.c or .s)
+#   - a path to any .c or .s file:      ~/lab1/x.c
+#   A .s file is assembled directly, without going through the C compiler.
+#
+# <board> is de1soc or sockit.
+#
+# If Quartus is not on your PATH:  QUARTUS_BIN=/path/to/quartus/bin ./rrm fpga ...
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="$ROOT/out"
+CCRISC="$ROOT/compiler-c-risc/build/ccrisc"
+RRMASM="$ROOT/compiler-risc-bin/build/rrmasm"
+LIB="$ROOT/compiler-c-risc/lib/rrm.c"
+EXAMPLES="$ROOT/compiler-c-risc/examples"
+PLAYGROUND="$ROOT/playground"
+BOARDS="$ROOT/processor/boards"
+IMEM_WORDS=4096
+
+if [ -t 1 ]; then
+    c_ok()   { printf '\033[32m%s\033[0m\n' "$*"; }
+    c_info() { printf '\033[36m%s\033[0m\n' "$*"; }
+else
+    c_ok()   { printf '%s\n' "$*"; }
+    c_info() { printf '%s\n' "$*"; }
+fi
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+tools() {
+    make -s -C "$ROOT/compiler-c-risc"   >/dev/null
+    make -s -C "$ROOT/compiler-risc-bin" >/dev/null
+}
+
+# Resolve <prog> to the path of a .c (or .s) file and set NAME / SRC.
+resolve() {
+    [ $# -ge 1 ] && [ -n "$1" ] || { echo "missing program name" >&2; echo >&2; cmd_list >&2; exit 1; }
+    local p="$1"
+    if [ -f "$p" ]; then
+        SRC="$(cd "$(dirname "$p")" && pwd)/$(basename "$p")"
+    elif [ -f "$PLAYGROUND/$p.c" ]; then
+        SRC="$PLAYGROUND/$p.c"
+    elif [ -f "$PLAYGROUND/$p.s" ]; then
+        SRC="$PLAYGROUND/$p.s"
+    elif [ -f "$EXAMPLES/$p.c" ]; then
+        SRC="$EXAMPLES/$p.c"
+    else
+        die "can't find '$p' (not a path, not in playground/, not in examples/). Try './rrm list'."
+    fi
+    case "$SRC" in
+        *.c|*.s) ;;
+        *) die "'$SRC' is neither a .c nor a .s file" ;;
+    esac
+    NAME="$(basename "$SRC")"; NAME="${NAME%.*}"
+}
+
+need_board() {
+    [ $# -ge 1 ] && [ -n "$1" ] || die "missing board: de1soc or sockit"
+    BOARD="$1"
+    [ -f "$BOARDS/$BOARD/Makefile" ] || die "unknown board '$BOARD' (available: $(ls "$BOARDS" | grep -v common | tr '\n' ' '))"
+}
+
+# C -> .s -> memfile.dat, into out/<name>/
+build() {
+    resolve "$@"
+    tools
+    DIR="$OUT/$NAME"
+    mkdir -p "$DIR"
+    if [ "${SRC##*.}" = s ]; then
+        [ "$SRC" -ef "$DIR/$NAME.s" ] || cp "$SRC" "$DIR/$NAME.s"     # already assembly
+    else
+        "$CCRISC" -o "$DIR/$NAME.s" "$LIB" "$SRC" 2>"$DIR/ccrisc.log" || { cat "$DIR/ccrisc.log" >&2; exit 1; }
+    fi
+    "$RRMASM" "$DIR/$NAME.s" "$DIR/memfile.dat" >"$DIR/rrmasm.log" 2>&1 || { cat "$DIR/rrmasm.log" >&2; exit 1; }
+    N=$(grep -c . "$DIR/memfile.dat")
+    [ "$N" -le "$IMEM_WORDS" ] || die "$N instructions don't fit in imem ($IMEM_WORDS)"
+}
+
+progs_in() { [ -d "$1" ] && ls "$1"/*.c "$1"/*.s 2>/dev/null | xargs -rn1 basename | sed 's/\.[cs]$//' | sort -u || true; }
+
+cmd_list() {
+    tools
+    local dir
+    for dir in "$EXAMPLES" "$PLAYGROUND"; do
+        local list; list="$(progs_in "$dir")"
+        [ -n "$list" ] || continue
+        echo "In ${dir#$ROOT/}/:"
+        for p in $list; do
+            [ -f "$dir/$p.c" ] || { printf "  %-14s (assembly)\n" "$p"; continue; }
+            local n
+            n=$("$CCRISC" -o /dev/null "$LIB" "$dir/$p.c" 2>&1 | grep -oE '[0-9]+ instruction' | grep -oE '[0-9]+' || echo "?")
+            if [ "$n" = "?" ]; then
+                printf "  %-14s %s\n" "$p" "(does not compile)"
+            else
+                printf "  %-14s %5s instr  (%2d%% of imem)\n" "$p" "$n" $(( n * 100 / IMEM_WORDS ))
+            fi
+        done
+        echo
+    done
+}
+
+cmd_asm() {
+    build "$@"
+    cat "$DIR/$NAME.s"
+    c_info "--- $N instructions · saved to ${DIR#$ROOT/}/$NAME.s"
+}
+
+cmd_bin() {
+    build "$@"
+    python3 "$ROOT/tools/rrmdis.py" "$DIR/memfile.dat"
+    c_info "--- $N instructions · binary in ${DIR#$ROOT/}/memfile.dat"
+}
+
+cmd_run() {
+    build "$@"
+    c_info "==> building the simulator (slow only the first time)"
+    make -s -C "$ROOT/processor" >/dev/null
+    c_ok "==> running $NAME ($N instructions). Close the window to quit."
+    # imem reads "memfile.dat" from the current directory: run from out/<prog>/
+    ( cd "$DIR" && "$ROOT/processor/obj_dir/Vtop" )
+}
+
+# Prepare the program's memfile.dat/.mif in the board directory.
+board_prog() {
+    need_board "$1"; shift
+    resolve "$@"
+    make -s -C "$BOARDS/$BOARD" prog SRC="$SRC"
+}
+
+cmd_sim() {
+    [ $# -ge 2 ] || die "usage: ./rrm sim <board> <prog>"
+    board_prog "$@"
+    command -v verilator >/dev/null || die "verilator is not installed"
+    c_info "==> simulating the $BOARD board from its VGA pins"
+    make -s -C "$BOARDS/$BOARD" sim
+    mkdir -p "$OUT/$NAME"
+    local img="$OUT/$NAME/frame_$BOARD"
+    if python3 -c "import PIL" 2>/dev/null; then
+        python3 -c "from PIL import Image; Image.open('$BOARDS/$BOARD/frame.ppm').save('$img.png')"
+        c_ok "image: ${img#$ROOT/}.png"
+    else
+        cp "$BOARDS/$BOARD/frame.ppm" "$img.ppm"
+        c_ok "image: ${img#$ROOT/}.ppm  (install python3-pil to get a PNG)"
+    fi
+}
+
+cmd_prog() {
+    [ $# -ge 2 ] || die "usage: ./rrm prog <board> <prog>"
+    board_prog "$@"
+    c_ok "done: processor/boards/$BOARD/memfile.mif ($NAME). Open $BOARD.qpf in Quartus and compile."
+}
+
+cmd_check()   { need_board "${1:-}"; make -s -C "$BOARDS/$BOARD" check; }
+
+cmd_synth() {
+    [ $# -ge 2 ] || die "usage: ./rrm synth <board> <prog>"
+    board_prog "$@"
+    c_info "==> synthesizing for $BOARD (takes a few minutes; log in processor/boards/$BOARD/quartus.log)"
+    make -s -C "$BOARDS/$BOARD" build QUARTUS_BIN="${QUARTUS_BIN:-}" >"$BOARDS/$BOARD/quartus.log" 2>&1 || {
+        grep -E "^Error" "$BOARDS/$BOARD/quartus.log" | head -20 >&2
+        die "synthesis failed (see processor/boards/$BOARD/quartus.log)"
+    }
+    local fit="$BOARDS/$BOARD/output_files/$BOARD.fit.summary"
+    [ -f "$fit" ] && grep -E "Logic utilization|Total registers|Total block memory|Total RAM" "$fit" | sed 's/^/    /'
+    c_ok "done: processor/boards/$BOARD/output_files/$BOARD.sof ($NAME)"
+}
+
+cmd_program() {
+    need_board "${1:-}"
+    make -s -C "$BOARDS/$BOARD" program QUARTUS_BIN="${QUARTUS_BIN:-}" JTAG_INDEX="${JTAG_INDEX:-}"
+}
+
+cmd_fpga() {
+    [ $# -ge 2 ] || die "usage: ./rrm fpga <board> <prog>"
+    cmd_synth "$@"
+    cmd_program "$1"
+}
+
+cmd_clean() { rm -rf "$OUT"; c_ok "deleted out/"; }
+
+case "${1:-}" in
+    list|ls)  cmd_list ;;
+    asm)      shift; cmd_asm "$@" ;;
+    bin)      shift; cmd_bin "$@" ;;
+    run)      shift; cmd_run "$@" ;;
+    sim)      shift; cmd_sim "$@" ;;
+    check)    shift; cmd_check "$@" ;;
+    prog)     shift; cmd_prog "$@" ;;
+    synth)    shift; cmd_synth "$@" ;;
+    program)  shift; cmd_program "$@" ;;
+    fpga)     shift; cmd_fpga "$@" ;;
+    clean)    cmd_clean ;;
+    ""|-h|--help|help)
+        sed -n '3,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command '$1' (try './rrm help')" ;;
+esac

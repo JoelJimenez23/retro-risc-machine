@@ -1,0 +1,5 @@
+QUARTUS_VERSION = "20.1"
+
+# Retro RISC Machine — DE1-SoC (Cyclone V 5CSEMA5F31C6)
+
+PROJECT_REVISION = "de1soc"

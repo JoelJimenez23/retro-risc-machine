@@ -1,0 +1,5 @@
+# Salida de ./rrm (programas compilados, imágenes de simulación)
+/out/
+
+# Ensamblador intermedio suelto en la raíz: genéralo en out/ o en tu scratch
+/*.s

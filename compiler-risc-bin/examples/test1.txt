@@ -1,0 +1,9 @@
+start:
+    addi a0,a0,0
+    addi a1,a0,1
+    bne a0,a1,condition
+    j exit
+condition:
+    lui a2,3
+exit:
+    lui a2,2

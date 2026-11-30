@@ -1,0 +1,4 @@
+start:
+	lw a1,0(a0)
+	lw a2,4(a0)
+	lw a3,8(a0)

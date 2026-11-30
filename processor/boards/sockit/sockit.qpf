@@ -1,0 +1,5 @@
+QUARTUS_VERSION = "20.1"
+
+# Retro RISC Machine — Arrow SoCKit (Cyclone V SX 5CSXFC6D6F31C6)
+
+PROJECT_REVISION = "sockit"
