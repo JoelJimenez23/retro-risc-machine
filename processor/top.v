@@ -2,8 +2,8 @@
 // ---------------------------------------------------------------------------
 // Retro RISC Machine — SoC (CPU RV32I/M + FIFO + GPU + VRAM + VGA).
 //
-// Parametrizado para poder sintetizarse en FPGA pequeña. La configuración por
-// defecto es la de la DE1-SoC (Cyclone V 5CSEMA5F31C6, 397 M10K = 3.97 Mbit):
+// Parameterized so it can be synthesized on a small FPGA. The default
+// configuration is the DE1-SoC's (Cyclone V 5CSEMA5F31C6, 397 M10K = 3.97 Mbit):
 //
 //   VRAM   320x240x12 = 921,600 b  ->  ~90 M10K
 //   imem     4096x32  = 131,072 b  ->  ~13 M10K
@@ -11,26 +11,26 @@
 //   FIFO       64x64  =   4,096 b  ->   1 M10K
 //                                      ~104 M10K (26%)
 //
-// El framebuffer es de SCREEN_W x SCREEN_H y se escala por PIX_SCALE al
-// barrido VGA (320x240 x2 = 640x480@60), así que el monitor siempre ve una
-// señal VGA estándar. El simulador Verilator usa exactamente estos mismos
-// parámetros: lo que se ve en la ventana SDL es lo que sale por el DAC.
+// The framebuffer is SCREEN_W x SCREEN_H and is scaled by PIX_SCALE for the
+// VGA scan (320x240 x2 = 640x480@60), so the monitor always sees a standard
+// VGA signal. The Verilator simulator uses exactly these same parameters:
+// what you see in the SDL window is what comes out of the DAC.
 // ---------------------------------------------------------------------------
 module top #(
-	parameter integer SCREEN_W   = 320,          // ancho del framebuffer
-	parameter integer SCREEN_H   = 240,          // alto del framebuffer
-	parameter integer PIX_SCALE  = 2,            // 1 px de VRAM = PIX_SCALE^2 px de VGA
-	parameter integer IMEM_WORDS = 4096,         // memoria de instrucciones (palabras)
-	parameter integer DMEM_WORDS = 1024,         // memoria de datos (palabras)
-	parameter integer FIFO_DEPTH = 64,           // comandos de GPU en vuelo
+	parameter integer SCREEN_W   = 320,          // framebuffer width
+	parameter integer SCREEN_H   = 240,          // framebuffer height
+	parameter integer PIX_SCALE  = 2,            // 1 VRAM px = PIX_SCALE^2 VGA px
+	parameter integer IMEM_WORDS = 4096,         // instruction memory (words)
+	parameter integer DMEM_WORDS = 1024,         // data memory (words)
+	parameter integer FIFO_DEPTH = 64,           // GPU commands in flight
 	parameter integer VGA_DIV    = 1,            // clk / VGA_DIV = pixel clock (25 MHz)
-	parameter PROG_FILE = "memfile.dat"          // imagen del programa (solo simulación)
+	parameter PROG_FILE = "memfile.dat"          // program image (simulation only)
 )(
-	input  wire        clk,        // reloj del sistema = pixel clock * VGA_DIV
-	input  wire        reset,      // reset síncrono/asíncrono, activo en alto
+	input  wire        clk,        // system clock = pixel clock * VGA_DIV
+	input  wire        reset,      // active-high reset
 	output wire        hsync,
 	output wire        vsync,
-	output wire        video_on,   // zona visible (-> VGA_BLANK_N en la DE1-SoC)
+	output wire        video_on,   // visible area (-> VGA_BLANK_N on the board)
 	output wire [11:0] rgb
 	);
 
@@ -69,10 +69,10 @@ module top #(
   wire [63:0] g_instr;
   wire fifo_wr_en = is_video_cmd && !w_fifo_full;
 
-  // La CPU se congela mientras la FIFO esté llena: antes el comando `color` se
-  // perdía en silencio (fifo_wr_en ya venía con `&& !full`). Con el stall la
-  // instrucción se reintenta el ciclo siguiente y no se pierde ningún dibujo,
-  // que es lo que permite bajar la FIFO de 16384 a 64 entradas.
+  // The CPU freezes while the FIFO is full: previously the `color` command was
+  // silently lost (fifo_wr_en already came with `&& !full`). With the stall the
+  // instruction is retried the next cycle and no drawing is lost, which is
+  // what allows shrinking the FIFO from 16384 to 64 entries.
   wire ext_stall = is_video_cmd && w_fifo_full;
 
 	risc risc(
@@ -91,11 +91,11 @@ module top #(
 		.g_instr(g_instr)
 	);
 
-	// Fetch síncrono: la M10K de la FPGA no tiene lectura asíncrona, así que se
-	// direcciona con PCNext y se lee en el flanco. `Instr` queda válido en el
-	// mismo ciclo en que PC toma ese valor, o sea que la CPU sigue siendo
-	// monociclo (no hay etapa de pipeline nueva). Durante el reset se lee la
-	// posición 0 para que PC=0 e Instr=RAM[0] arranquen coherentes.
+	// Synchronous fetch: the FPGA's M10K has no asynchronous read, so it is
+	// addressed with PCNext and read on the clock edge. `Instr` becomes valid in
+	// the same cycle the PC takes that value, i.e. the CPU is still single-cycle
+	// (no new pipeline stage). During reset address 0 is read so that PC=0 and
+	// Instr=RAM[0] start out consistent.
 	wire [31:0] imem_addr = reset ? 32'd0 : PCNext;
 	wire        imem_en   = reset | ~stall;
 
@@ -109,16 +109,16 @@ module top #(
 		.rd(Instr)
 	);
 
-	// --- Memoria de datos + periférico de video mapeado en memoria ---
-	// Una lectura (lw) de la dirección 0x00010000 devuelve el bit de vsync del
-	// VGA en el bit 0; cualquier otra dirección va a la RAM de datos normal.
-	// Así la CPU puede "esperar el frame" (ver wait_vsync en el compilador).
+	// --- Data memory + memory-mapped video peripheral ---
+	// A read (lw) from address 0x00010000 returns the VGA's vsync bit in bit 0;
+	// any other address goes to the normal data RAM.
+	// That's how the CPU can "wait for the frame" (see wait_vsync in the compiler).
 	wire [31:0] dmem_rd;
 	wire        sel_vsync = (DataAdr == 32'h0001_0000);
 
 	dmem #(.WORDS(DMEM_WORDS)) dmem(
 		.clk(clk),
-		.we(MemWrite & ~sel_vsync),   // no escribir la RAM en accesos al periférico
+		.we(MemWrite & ~sel_vsync),   // don't write the RAM on peripheral accesses
 		.a(DataAdr),
 		.wd(WriteData),
 		.rd(dmem_rd)
@@ -183,13 +183,13 @@ module top #(
     .y(w_pixel_y)
   );
 
-  // La lectura de la VRAM está registrada (obligatorio para que Quartus infiera
-  // M10K), así que el color sale un ciclo después de sus coordenadas. Se retrasa
-  // igual hsync/vsync/video_on para que el DAC reciba todo alineado.
+  // The VRAM read is registered (required for Quartus to infer M10K), so the
+  // color comes out one cycle after its coordinates. hsync/vsync/video_on are
+  // delayed by the same amount so the DAC receives everything aligned.
   reg r_hsync, r_vsync, r_video_on;
   always @(posedge clk or posedge reset) begin
     if (reset) begin
-      r_hsync    <= 1'b1;   // syncs activos en bajo: en reposo valen 1
+      r_hsync    <= 1'b1;   // syncs are active low: they idle at 1
       r_vsync    <= 1'b1;
       r_video_on <= 1'b0;
     end else begin
@@ -224,10 +224,10 @@ module risc(
 
 	input wire clk;
 	input wire reset;
-	input wire ext_stall;          // el SoC pide congelar (FIFO de GPU llena)
-	output wire stall;             // congelado por cualquier motivo
+	input wire ext_stall;          // the SoC asks to freeze (GPU FIFO full)
+	output wire stall;             // frozen for any reason
 	output wire [31:0] PC;
-	output wire [31:0] PCNext;     // dirección de fetch para la imem síncrona
+	output wire [31:0] PCNext;     // fetch address for the synchronous imem
 	input wire [31:0] Instr;
 	output wire MemWrite;
 	output wire g_MemWrite;
@@ -237,11 +237,11 @@ module risc(
     output wire [63:0] g_instr;
 
 	wire MemWriteRaw;
-	wire mstall;                   // mul/div multiciclo en curso
+	wire mstall;                   // multi-cycle mul/div in progress
 
-	// Un stall congela PC, la escritura del banco de registros y la de dmem.
-	// `g_MemWrite` sale SIN puerta porque el SoC lo necesita para decidir el
-	// propio ext_stall (y para escribir la FIFO cuando no está llena).
+	// A stall freezes the PC, the register-file write and the dmem write.
+	// `g_MemWrite` comes out UNGATED because the SoC needs it to decide
+	// ext_stall itself (and to write the FIFO when it isn't full).
 	assign stall    = mstall | ext_stall;
 	assign MemWrite = MemWriteRaw & ~stall;
 
@@ -378,9 +378,9 @@ module controller(
 			    controls = 12'b000000000000;
 			    gpu_instr = 1;
 			end
-			// Opcode desconocido -> NOP explícito. Antes era 12'bxxxx…, que en
-			// simulación no molesta pero en la FPGA deja que la síntesis elija
-			// RegWrite/MemWrite y una palabra basura podría escribir memoria.
+			// Unknown opcode -> explicit NOP. It used to be 12'bxxxx..., which is
+			// harmless in simulation, but on the FPGA it lets synthesis pick
+			// RegWrite/MemWrite and a garbage word could write memory.
 			default : begin
 				controls = 12'b000000000000;
 				gpu_instr = 0;
@@ -389,9 +389,9 @@ module controller(
 	end
 
 	assign {RegWrite,ImmSrc,ALUSrc,MemWrite,ResultSrc,Branch,ALUOp,Jump} = controls;
-	// `lui`: decodificado desde el opcode, no desde ImmSrc. La versión anterior
-	// usaba `===`, que no es sintetizable (era necesario porque algunas filas de
-	// `controls` dejan ImmSrc en x).
+	// `lui`: decoded from the opcode, not from ImmSrc. The previous version
+	// used `===`, which is not synthesizable (it was needed because some rows of
+	// `controls` leave ImmSrc as x).
 	assign Up = (OPcode == 7'b0110111);
     assign g_MemWrite = gpu_instr;
 
@@ -539,7 +539,7 @@ module datapath(
 	regfile rf(
 		.clk(clk),
 		.reset(reset),
-		.we3(RegWrite & ~stall),   // el resultado solo se commitea al salir del stall
+		.we3(RegWrite & ~stall),   // the result is only committed when leaving the stall
 		.ra1(Instr[19:15]),
 		.ra2(Instr[24:20]),
 		.ra3(Instr[11:7]),
@@ -559,7 +559,7 @@ module datapath(
 	);
 
 	assign WriteData = preSrcB;
-    // 64-bit GPU command: full 640x480 coordinates + 12-bit color.
+    // 64-bit GPU command: 10/9-bit coordinates (valid range 320x240) + 12-bit color.
     //   x[9:0] y[18:10] w[28:19] h[38:29] c[50:39]
     always @(*) begin
         g_instr = { g_c[11:0], g_h[9:0], g_w[9:0], g_y[8:0], g_x[9:0] };
@@ -586,7 +586,7 @@ module datapath(
 		.y(SrcA)
 	);
 
-	// shift-right aritmético: funct3=101 y funct7[5]/imm[10] (Instr[30]) = 1
+	// arithmetic shift-right: funct3=101 and funct7[5]/imm[10] (Instr[30]) = 1
 	wire Sra = (Instr[14:12] == 3'b101) && Instr[30];
 
 	alu al(
@@ -599,14 +599,14 @@ module datapath(
 		.Sra(Sra)
 	);
 
-	// --- Extensión RV32M (opcode 0110011, funct7 0000001) ---
-	// Multiplicar y dividir en módulos SEPARADOS. funct3[2] separa los grupos:
+	// --- RV32M extension (opcode 0110011, funct7 0000001) ---
+	// Multiply and divide in SEPARATE modules. funct3[2] splits the groups:
 	//   funct3 0..3 -> multiplier   ·   funct3 4..7 -> divider
 	//
-	// Ambos son MULTICICLO y congelan la CPU con `mstall`: el divisor
-	// combinacional anterior (a/b en una sola pasada) hundía el Fmax a un dígito
-	// de MHz en la FPGA, y el multiplicador combinacional colgaba un DSP de 66
-	// bits en el camino crítico. mul cuesta 1 ciclo extra, div 33.
+	// Both are MULTI-CYCLE and freeze the CPU with `mstall`: the previous
+	// combinational divider (a/b in a single pass) sank Fmax to single-digit
+	// MHz on the FPGA, and the combinational multiplier hung a 66-bit DSP on
+	// the critical path. mul costs 1 extra cycle, div 33.
 	wire is_mext = (Instr[6:0] == 7'b0110011) && (Instr[31:25] == 7'b0000001);
 	wire is_mul  = is_mext && ~Instr[14];
 	wire is_div  = is_mext &&  Instr[14];
@@ -628,7 +628,7 @@ module datapath(
 		.result(DivResult), .busy(div_busy)
 	);
 
-	// Resultado de ejecución: ALU normal, o mul, o div.
+	// Execution result: plain ALU, or mul, or div.
 	wire [31:0] ExecResult = is_mul ? MulResult : (is_div ? DivResult : ALUResult);
 
 
@@ -666,19 +666,19 @@ endmodule
 
 
 // ---------------------------------------------------------------------------
-// RV32M — multiplicador (grupo MUL, funct3 0..3)
-//   000 mul     -> 32 bits bajos
-//   001 mulh    -> 32 altos, signed x signed
-//   010 mulhsu  -> 32 altos, signed x unsigned
-//   011 mulhu   -> 32 altos, unsigned x unsigned
+// RV32M — multiplier (MUL group, funct3 0..3)
+//   000 mul     -> low 32 bits
+//   001 mulh    -> high 32, signed x signed
+//   010 mulhsu  -> high 32, signed x unsigned
+//   011 mulhu   -> high 32, unsigned x unsigned
 // ---------------------------------------------------------------------------
-// Un SOLO producto 33x33 con signo (antes eran tres de 64 bits: ss, uu y su),
-// con el resultado registrado. Los bits de signo de cada operando salen de
-// funct3, así que las cuatro variantes comparten el mismo DSP.
+// ONE signed 33x33 product (it used to be three 64-bit ones: ss, uu and su),
+// with a registered result. Each operand's sign bit comes from funct3, so
+// all four variants share the same DSP.
 //
-// Protocolo: `start` se mantiene alto mientras la instrucción esté en la CPU.
-// busy=1 el primer ciclo (se captura el producto), busy=0 el segundo (result
-// válido, la CPU commitea y avanza el PC).
+// Protocol: `start` stays high while the instruction is in the CPU.
+// busy=1 the first cycle (the product is captured), busy=0 the second (result
+// valid, the CPU commits and advances the PC).
 module multiplier (
 	input  wire        clk,
 	input  wire        reset,
@@ -691,8 +691,8 @@ module multiplier (
 );
 	localparam IDLE = 1'b0, DONE = 1'b1;
 
-	wire a_signed = (funct3 != 3'b011);                              // mulhu: a sin signo
-	wire b_signed = (funct3 == 3'b000) || (funct3 == 3'b001);        // solo mul/mulh
+	wire a_signed = (funct3 != 3'b011);                              // mulhu: a unsigned
+	wire b_signed = (funct3 == 3'b000) || (funct3 == 3'b001);        // only mul/mulh
 	wire signed [32:0] sa = {a_signed & a[31], a};
 	wire signed [32:0] sb = {b_signed & b[31], b};
 	wire signed [65:0] p  = sa * sb;
@@ -724,19 +724,19 @@ endmodule
 
 
 // ---------------------------------------------------------------------------
-// RV32M — divisor (grupo DIV/REM, funct3 4..7)
+// RV32M — divider (DIV/REM group, funct3 4..7)
 //   100 div   (signed)      101 divu (unsigned)
 //   110 rem   (signed)      111 remu (unsigned)
-// Casos especiales según la spec RISC-V: división por cero y overflow.
+// Special cases per the RISC-V spec: division by zero and overflow.
 // ---------------------------------------------------------------------------
-// Divisor SECUENCIAL de resta y desplazamiento: 32 iteraciones sobre las
-// magnitudes, con corrección de signo al final. Sustituye al `a / b`
-// combinacional, que en FPGA se expandía a 32 niveles encadenados de
-// resta+mux y dejaba el camino crítico en cientos de nanosegundos.
+// SEQUENTIAL shift-and-subtract divider: 32 iterations over the magnitudes,
+// with sign correction at the end. Replaces the combinational `a / b`,
+// which on an FPGA expanded into 32 chained levels of subtract+mux and left
+// the critical path at hundreds of nanoseconds.
 //
-// Mismo protocolo que el multiplicador: busy=1 mientras trabaja (la CPU queda
-// congelada, así que a/b/funct3 se mantienen estables), busy=0 en el ciclo
-// final con `result` válido. Coste: 33 ciclos por div/rem.
+// Same protocol as the multiplier: busy=1 while working (the CPU is frozen,
+// so a/b/funct3 stay stable), busy=0 on the final cycle with `result`
+// valid. Cost: 33 cycles per div/rem.
 module divider (
 	input  wire        clk,
 	input  wire        reset,
@@ -750,7 +750,7 @@ module divider (
 	localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2;
 
 	// funct3: 100 div · 101 divu · 110 rem · 111 remu
-	//   bit0 = 1 -> sin signo   ·   bit1 = 1 -> resto
+	//   bit0 = 1 -> unsigned   ·   bit1 = 1 -> remainder
 	wire is_signed = ~funct3[0];
 	wire sign_a = is_signed & a[31];
 	wire sign_b = is_signed & b[31];
@@ -763,7 +763,7 @@ module divider (
 	reg        neg_q, neg_r, by_zero, ovf;
 	reg [2:0]  f3;
 
-	// Iteración: entra el bit alto del dividendo por abajo del resto parcial.
+	// Iteration: the dividend's top bit enters the partial remainder from below.
 	wire [31:0] rem_sh = {rem[30:0], quo[31]};
 	wire        ge     = (rem_sh >= den);
 
@@ -808,7 +808,7 @@ module divider (
 	wire [31:0] q_fix = neg_q ? (~quo + 32'd1) : quo;
 	wire [31:0] r_fix = neg_r ? (~rem + 32'd1) : rem;
 
-	// Casos especiales de la spec RISC-V (división por cero y overflow).
+	// Special cases from the RISC-V spec (division by zero and overflow).
 	assign result = by_zero ? (f3[1] ? num_orig     : 32'hFFFFFFFF)
 	              : ovf     ? (f3[1] ? 32'd0        : 32'h80000000)
 	              :           (f3[1] ? r_fix        : q_fix);
@@ -831,23 +831,23 @@ module alu(
     output reg [31:0] ALUResult;
     output wire Zero;
     input wire Sub;
-    input wire Sra;   // 1 => shift-right aritmético (sra/srai) en vez de srl
+    input wire Sra;   // 1 => arithmetic shift-right (sra/srai) instead of srl
 
     wire [31:0] condinvb;
-    wire [31:0] sum; // Ya no necesitas 33 bits si no usas el carry out
+    wire [31:0] sum; // 32 bits are enough since the carry out is not used
     wire [31:0] SrcA, SrcB;
 
     assign SrcA = preSrcA;
     assign SrcB = preSrcB;
 
-    // 1. Invertir bits si Sub es 1
+    // 1. Invert the bits if Sub is 1
     assign condinvb = Sub ? ~SrcB : SrcB;
 
-    // 2. LA CORRECCIÓN: Sumar el bit de Sub para completar el complemento a 2
+    // 2. THE FIX: add the Sub bit to complete the two's complement
     assign sum = SrcA + condinvb + Sub;
 
-    // shift-right aritmético en su propio contexto con signo (si se mezcla con el
-    // srl sin signo dentro del ?: , Verilog degrada el >>> a lógico).
+    // arithmetic shift-right in its own signed context (if it's mixed with the
+    // unsigned srl inside the ?: , Verilog degrades >>> to a logical shift).
     wire signed [31:0] sra_res = $signed(SrcA) >>> SrcB[4:0];
 
     assign Zero = (ALUResult == 32'b0);
@@ -855,13 +855,13 @@ module alu(
     always @(*) begin
         case (ALUControl[2:0])
             3'b000:  ALUResult = sum;            // add / sub
-            3'b001:  ALUResult = SrcA << SrcB[4:0]; // sll (solo usa 5 bits para el shift)
-            3'b010:  ALUResult = ($signed(SrcA) < $signed(SrcB)) ? 1 : 0; // slt (con signo)
-            3'b011:  ALUResult = (SrcA < SrcB) ? 1 : 0;                   // sltu (sin signo)
+            3'b001:  ALUResult = SrcA << SrcB[4:0]; // sll (only uses 5 bits for the shift amount)
+            3'b010:  ALUResult = ($signed(SrcA) < $signed(SrcB)) ? 1 : 0; // slt (signed)
+            3'b011:  ALUResult = (SrcA < SrcB) ? 1 : 0;                   // sltu (unsigned)
             3'b100:  ALUResult = SrcA ^ SrcB;    // xor
             3'b101:  ALUResult = Sra ? sra_res : (SrcA >> SrcB[4:0]);  // sra / srl
-            3'b110:  ALUResult = SrcA | SrcB;    // OR bitwise (CORREGIDO)
-            3'b111:  ALUResult = SrcA & SrcB;    // AND bitwise (CORREGIDO)
+            3'b110:  ALUResult = SrcA | SrcB;    // bitwise OR (FIXED)
+            3'b111:  ALUResult = SrcA & SrcB;    // bitwise AND (FIXED)
             default: ALUResult = sum;
         endcase
     end
@@ -869,29 +869,29 @@ endmodule
 
 
 module extend (
-    input  wire [31:0]  Instr,  // He ajustado el rango para mayor claridad
-    input  wire [2:0]   ImmSrc, // Aumentado a 3 bits para cubrir más tipos
+    input  wire [31:0]  Instr,  // instruction word
+    input  wire [2:0]   ImmSrc, // widened to 3 bits to cover more formats
     output reg  [31:0]  ExtImm
 );
 
     always @(*)
         case (ImmSrc)
-            // I-type: Inmediatos de 12 bits (ej. addi, lw)
+            // I-type: 12-bit immediates (e.g. addi, lw)
             3'b000: ExtImm = {{20{Instr[31]}}, Instr[31:20]};
 
-            // S-type: Inmediatos de 12 bits para stores (sw, sb)
+            // S-type: 12-bit immediates for stores (sw, sb)
             3'b001: ExtImm = {{20{Instr[31]}}, Instr[31:25], Instr[11:7]};
 
-            // B-type: Saltos condicionales (beq, bne).
-            // El bit 0 es siempre 0. El bit 11 y 12 están movidos.
+            // B-type: conditional branches (beq, bne).
+            // Bit 0 is always 0. Bits 11 and 12 are moved around.
             3'b010: ExtImm = {{20{Instr[31]}}, Instr[7], Instr[30:25], Instr[11:8], 1'b0};
 
-            // U-type: Cargas en la parte alta (lui, auipc)
-            // Los bits 31:12 se ponen directamente, los 12 bajos en 0.
+            // U-type: upper-immediate loads (lui, auipc)
+            // Bits 31:12 are placed directly, the low 12 are 0.
             3'b011: ExtImm = {Instr[31:12], 12'b0};
 
-            // J-type: Saltos incondicionales (jal)
-            // El bit 0 es siempre 0. El orden es muy específico: 20 | 10:1 | 11 | 19:12
+            // J-type: unconditional jumps (jal)
+            // Bit 0 is always 0. The order is very specific: 20 | 10:1 | 11 | 19:12
             3'b100: ExtImm = {{12{Instr[31]}}, Instr[19:12], Instr[20], Instr[30:21], 1'b0};
 
             default: ExtImm = 32'h00000000;
@@ -909,7 +909,7 @@ module flopr (
 	parameter WIDTH = 8;
 	input wire clk;
 	input wire reset;
-	input wire en;                 // 0 = congela (stall)
+	input wire en;                 // 0 = freeze (stall)
 	input wire [WIDTH - 1:0] d;
 	output reg [WIDTH - 1:0] q;
 	always @(posedge clk or posedge reset)
@@ -1034,11 +1034,11 @@ module regfile (
 	wire [31:0] r32;
 	
 	integer i;
-    // --- CAMBIO CLAVE: Reset Síncrono (Solo 'posedge clk') ---
-    // Esto fuerza físicamente a que haya un solo conductor (Driver)
+    // --- KEY CHANGE: synchronous reset (only 'posedge clk') ---
+    // This physically forces there to be a single driver
     always @(posedge clk) begin
         if (reset) begin
-            // Lógica de Reset
+            // Reset logic
             for (i = 0; i < 32; i = i + 1) begin
                 if(i==2) 
                     rf[i] <= 32'h00000040; // Stack Pointer
@@ -1047,16 +1047,16 @@ module regfile (
             end
         end 
         else begin
-            // Lógica Normal
-            // Nota: No escribimos en rf[0] aquí, lo manejamos en la lectura
+            // Normal logic
+            // Note: we never write rf[0] here; it's handled on the read side
             if (we3 && ra3 != 0) begin
                 rf[ra3] <= wd3;
             end
         end
     end
 
-    // Lecturas (Combinacionales)
-    // El registro 0 siempre devuelve 0 hardcodeado
+    // Reads (combinational)
+    // Register 0 always returns a hard-wired 0
     assign rd1 = (ra1 == 0) ? 32'b0 : rf[ra1];
     assign rd2 = (ra2 == 0) ? 32'b0 : rf[ra2];
 
@@ -1102,7 +1102,7 @@ module regfile (
 endmodule
 
 module instruction_fifo #(
-    parameter integer DEPTH  = 20000,                 // potencia de 2 recomendado
+    parameter integer DEPTH  = 20000,                 // power of 2 recommended
     parameter integer ADDR_W = $clog2(DEPTH)
 ) (
     input  wire        clk,
@@ -1116,8 +1116,8 @@ module instruction_fifo #(
     output wire [63:0] dout,
     output wire        empty
 );
-    // `ramstyle` es el atributo de Quartus (el `ram_style` de Vivado que había
-    // aquí lo ignora). Con DEPTH pequeño Quartus elegirá MLAB igualmente.
+    // `ramstyle` is Quartus's attribute (it ignores the Vivado `ram_style` that
+    // used to be here). With a small DEPTH Quartus will pick MLAB anyway.
     (* ramstyle = "no_rw_check" *) reg [63:0] mem [0:DEPTH-1];
 
     reg [ADDR_W-1:0] head, tail;
@@ -1179,7 +1179,7 @@ module gpu #(
     output reg         busy
 );
 
-    // Decodificación directa del cmd_in de 64 bits (válido en el tail del FIFO).
+    // Direct decode of the 64-bit cmd_in (valid at the FIFO tail).
     //   x[9:0] y[18:10] w[28:19] h[38:29] c[50:39]
     wire [9:0]  raw_x = cmd_in[9:0];
     wire [8:0]  raw_y = cmd_in[18:10];
@@ -1187,20 +1187,20 @@ module gpu #(
     wire [9:0]  raw_h = cmd_in[38:29];
     wire [11:0] raw_c = cmd_in[50:39];
 
-    // Captura de comando (latched)
+    // Command capture (latched)
     reg [9:0]  saved_x;
     reg [8:0]  saved_y;
     reg [9:0]  saved_w;
     reg [9:0]  saved_h;
     reg [11:0] saved_c;
 
-    // El color ya es RGB444 de 12 bits: se usa directamente.
+    // The color is already 12-bit RGB444: used as is.
     wire [11:0] color_expanded = saved_c;
 
     reg [9:0] curr_w;
     reg [9:0] curr_h;
 
-    // abs_x/abs_y combinacionales (sin asignación bloqueante dentro de always)
+    // combinational abs_x/abs_y (no blocking assignment inside always)
     wire [11:0] abs_x = saved_x + curr_w;
     wire [11:0] abs_y = saved_y + curr_h;
 
@@ -1233,7 +1233,7 @@ module gpu #(
             vram_addr_out <= 32'd0;
             vram_data_out <= 32'd0;
         end else begin
-            // defaults (evita que señales queden pegadas)
+            // defaults (keeps signals from getting stuck)
             fifo_rd_en  <= 1'b0;
 
             case (state)
@@ -1242,7 +1242,7 @@ module gpu #(
                     busy        <= 1'b0;
 
                     if (!fifo_empty) begin
-                        // Captura el comando actual (tail) y pide avanzar FIFO
+                        // Capture the current command (tail) and ask the FIFO to advance
                         saved_x    <= raw_x;
                         saved_y    <= raw_y;
                         saved_w    <= raw_w;
@@ -1252,14 +1252,14 @@ module gpu #(
                         curr_w     <= 10'd0;
                         curr_h     <= 10'd0;
 
-                        fifo_rd_en <= 1'b1;  // consumimos el cmd (tail++ en FIFO)
+                        fifo_rd_en <= 1'b1;  // we consume the cmd (tail++ in the FIFO)
                         busy       <= 1'b1;
                         state      <= SETUP;
                     end
                 end
 
                 SETUP: begin
-                    // Primer ciclo tras capturar: empezamos a pintar (pixel 0,0 del rect)
+                    // First cycle after the capture: start painting (pixel 0,0 of the rect)
                     busy <= 1'b1;
 
                     if (in_bounds) begin
@@ -1276,7 +1276,7 @@ module gpu #(
                 PAINT: begin
                     busy <= 1'b1;
 
-                    // Pintar pixel actual (curr_w,curr_h)
+                    // Paint the current pixel (curr_w,curr_h)
                     if (in_bounds) begin
                         vram_addr_out <= addr_calc;
                         vram_data_out <= {20'b0, color_expanded};
@@ -1285,7 +1285,7 @@ module gpu #(
                         vram_we_out   <= 1'b0;
                     end
 
-                    // Avanzar o terminar (IMPORTANTE: terminamos DESPUÉS de emitir el último pixel)
+                    // Advance or finish (IMPORTANT: we finish AFTER emitting the last pixel)
                     if (!last_pixel) begin
                         if (curr_w == saved_w) begin
                             curr_w <= 10'd0;
@@ -1294,10 +1294,10 @@ module gpu #(
                             curr_w <= curr_w + 1'b1;
                         end
                     end else begin
-                        // Este ciclo ya escribió el último pixel (si estaba in_bounds).
-                        // Ahora sí, terminamos.
+                        // This cycle already wrote the last pixel (if it was in_bounds).
+                        // Now we're done.
                         state <= IDLE;
-                        // vram_we_out se apagará en IDLE el próximo ciclo.
+                        // vram_we_out turns off in IDLE on the next cycle.
                     end
                 end
 
@@ -1319,17 +1319,17 @@ module vga_memory_interface #(
     input wire clk,
     input wire reset,
 
-    // --- Interfaz con tu RISC-V ---
+    // --- Interface with the RISC-V side (GPU) ---
     input wire [31:0] vram_addr,
     input wire [31:0] vram_data,
     input wire vram_we,
 
-    // --- Interfaz con VGA Controller ---
-    input wire [9:0] pixel_x,      // Entra 0-799
-    input wire [9:0] pixel_y,      // Entra 0-524
-    input wire video_on,           // Señal vital
+    // --- Interface with the VGA controller ---
+    input wire [9:0] pixel_x,      // 0-799
+    input wire [9:0] pixel_y,      // 0-524
+    input wire video_on,           // visible area
 
-    // --- Salida al monitor ---
+    // --- Output to the monitor ---
     output reg [11:0] rgb_out
 );
 
@@ -1338,21 +1338,21 @@ module vga_memory_interface #(
     localparam integer PIX_SHIFT = (PIX_SCALE <= 1) ? 0 : $clog2(PIX_SCALE);
     localparam integer PIXELS    = SCREEN_W * SCREEN_H;
 
-    // Limitar coordenadas al área visible: en zona de blanking forzamos 0 para
-    // que el cálculo de dirección no se desborde.
+    // Clamp coordinates to the visible area: in the blanking zone we force 0 so
+    // the address computation doesn't overflow.
     wire [9:0] safe_x = (pixel_x < VGA_W) ? pixel_x : 10'd0;
     wire [9:0] safe_y = (pixel_y < VGA_H) ? pixel_y : 10'd0;
 
-    // Pixel doubling: PIX_SCALE es potencia de 2, así que esto es un shift.
+    // Pixel doubling: PIX_SCALE is a power of 2, so this is a shift.
     wire [9:0] logic_x = safe_x >> PIX_SHIFT;
     wire [9:0] logic_y = safe_y >> PIX_SHIFT;
 
     // Framebuffer: SCREEN_W x SCREEN_H x 12 bit (RGB444).
-    // Escritura y lectura en bloques `always` separados = simple dual port,
-    // que es el patrón que Quartus mapea a M10K.
+    // Write and read in separate `always` blocks = simple dual port,
+    // which is the pattern Quartus maps to M10K.
     (* ramstyle = "M10K" *) reg [11:0] vram [0:PIXELS-1];
 
-    // --- PUERTO A: Escritura de la GPU ---
+    // --- PORT A: GPU write ---
     wire we_vram = vram_we && (vram_addr < PIXELS);
 
     always @(posedge clk) begin
@@ -1361,9 +1361,9 @@ module vga_memory_interface #(
         end
     end
 
-    // --- PUERTO B: Lectura del VGA ---
-    // Registrada (obligatorio para M10K). El `top` compensa el ciclo de latencia
-    // retrasando hsync/vsync/video_on lo mismo.
+    // --- PORT B: VGA read ---
+    // Registered (required for M10K). `top` compensates for the cycle of latency
+    // by delaying hsync/vsync/video_on by the same amount.
     reg [11:0] data_read;
     reg        video_on_d;
     wire [18:0] read_addr = (logic_y * SCREEN_W) + logic_x;
@@ -1373,7 +1373,7 @@ module vga_memory_interface #(
         video_on_d <= video_on;
     end
 
-    // Salida de color, apagada fuera de la zona visible.
+    // Color output, forced to black outside the visible area.
     always @* begin
         if (video_on_d)
             rgb_out = data_read;
@@ -1398,7 +1398,7 @@ module vga_controller #(
     output wire [9:0] y
 );
 
-    // 640x480 @ 60 Hz con pixel clock de 25 MHz
+    // 640x480 @ 60 Hz with a 25 MHz pixel clock
     localparam HF = 16;   // horizontal front porch
     localparam HB = 48;   // horizontal back porch
     localparam HR = 96;   // horizontal retrace
@@ -1409,8 +1409,8 @@ module vga_controller #(
     localparam VR = 2;    // vertical retrace
     localparam VMAX = VD + VF + VB + VR - 1;  // 524
 
-    // Divisor de pixel clock. En la DE1-SoC el sistema ya corre a 25 MHz
-    // (CLOCK_50/2), así que CLK_DIV=1 y p_tick vale 1 siempre.
+    // Pixel-clock divider. On the boards the system already runs at 25 MHz
+    // (50 MHz / 2), so CLK_DIV=1 and p_tick is always 1.
     localparam integer DIVW = (CLK_DIV <= 1) ? 1 : $clog2(CLK_DIV);
     reg [DIVW-1:0] div_reg;
 
@@ -1419,7 +1419,7 @@ module vga_controller #(
 
     assign p_tick = (CLK_DIV <= 1) ? 1'b1 : (div_reg == CLK_DIV[DIVW-1:0] - 1'b1);
 
-    // registros
+    // registers
     always @(posedge clk or posedge reset) begin
         if (reset) begin
             div_reg     <= {DIVW{1'b0}};
@@ -1435,7 +1435,7 @@ module vga_controller #(
         end
     end
 
-    // siguiente estado horizontal
+    // next horizontal state
     always @(*) begin
         if (h_count_reg == HMAX)
             h_count_next = 10'd0;
@@ -1443,7 +1443,7 @@ module vga_controller #(
             h_count_next = h_count_reg + 10'd1;
     end
 
-    // siguiente estado vertical
+    // next vertical state
     always @(*) begin
         v_count_next = v_count_reg;
 
@@ -1455,26 +1455,26 @@ module vga_controller #(
         end
     end
 
-    // syncs activos en bajo
+    // syncs are active low
     assign hsync = ~((h_count_reg >= (HD + HB)) &&
                      (h_count_reg <  (HD + HB + HR)));
 
     assign vsync = ~((v_count_reg >= (VD + VB)) &&
                      (v_count_reg <  (VD + VB + VR)));
 
-    // video visible
+    // visible video
     assign video_on = (h_count_reg < HD) && (v_count_reg < VD);
 
-    // coordenadas actuales
+    // current coordinates
     assign x = h_count_reg;
     assign y = v_count_reg;
 
 endmodule
 
 
-// Memoria de datos. Lectura ASÍNCRONA (la CPU es monociclo: el dato tiene que
-// llegar en el mismo ciclo que la dirección de la ALU), así que en la FPGA
-// esto va a MLAB, no a M10K. Por eso WORDS se mantiene chico.
+// Data memory. ASYNCHRONOUS read (the CPU is single-cycle: the data must
+// arrive in the same cycle as the ALU address), so on the FPGA this goes
+// to MLAB, not M10K. That's why WORDS is kept small.
 module dmem #(
 	parameter integer WORDS = 1024
 ) (
@@ -1495,37 +1495,37 @@ module dmem #(
 endmodule
 
 
-// Memoria de instrucciones. Lectura SÍNCRONA para que Quartus la infiera como
-// M10K (la lectura asíncrona que había antes no se puede mapear a bloque de RAM
-// y acababa como lógica combinacional: miles de LE y un Fmax ridículo).
+// Instruction memory. SYNCHRONOUS read so Quartus infers it as M10K (the
+// asynchronous read it had before can't be mapped to block RAM and ended up
+// as combinational logic: thousands of LEs and a ridiculous Fmax).
 //
-// Se direcciona con PCNext, no con PC, de modo que `rd` queda válido en el mismo
-// ciclo en que el PC toma ese valor: la CPU sigue siendo monociclo.
+// It's addressed with PCNext, not PC, so `rd` becomes valid in the same
+// cycle the PC takes that value: the CPU is still single-cycle.
 module imem #(
 	parameter integer WORDS = 4096,
 	parameter PROG_FILE = "memfile.dat"
 ) (
 	input  wire        clk,
-	input  wire        en,      // 0 = congelado (stall): mantiene la instrucción
+	input  wire        en,      // 0 = frozen (stall): holds the instruction
 	input  wire [31:0] a,
 	output reg  [31:0] rd
 );
 	localparam integer AW = $clog2(WORDS);
 
-	// La imagen del programa se carga por DOS caminos distintos, porque cada
-	// herramienta acepta un formato:
+	// The program image is loaded through TWO different paths, because each
+	// tool accepts a different format:
 	//
-	//   - Simulación (Verilator / ModelSim): $readmemb sobre memfile.dat, que
-	//     es texto binario, 32 caracteres '0'/'1' por línea.
-	//   - Síntesis (Quartus): el atributo `ram_init_file` con un .mif. Quartus
-	//     NO sabe leer el formato de $readmemb — solo MIF o Intel-HEX — y si se
-	//     lo das suelta "Error (113025): Missing syntax END in the Memory
-	//     Initialization File", que es lo que parece: cree que es un MIF roto.
+	//   - Simulation (Verilator / ModelSim): $readmemb on memfile.dat, which
+	//     is binary text, 32 '0'/'1' characters per line.
+	//   - Synthesis (Quartus): the `ram_init_file` attribute with a .mif. Quartus
+	//     CAN'T read the $readmemb format — only MIF or Intel-HEX — and if you
+	//     give it one it says "Error (113025): Missing syntax END in the Memory
+	//     Initialization File", which is what it looks like: it thinks it's a broken MIF.
 	//
-	// El .mif se genera desde el mismo binario:
+	// The .mif is generated from the same binary:
 	//     rrmasm prog.s memfile.dat && dat2mif memfile.dat memfile.mif 4096
 	//
-	// Su DEPTH tiene que coincidir con WORDS, o Quartus rechaza la inicialización.
+	// Its DEPTH must match WORDS, or Quartus rejects the initialization.
 	(* ram_init_file = "memfile.mif" *) reg [31:0] RAM [0:WORDS-1];
 
 `ifdef RRM_SIM_INIT

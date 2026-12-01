@@ -1,26 +1,26 @@
-// Cubo 3D SÓLIDO (caras rellenas) que gira y rebota — Nivel 1: flat shading.
+// SOLID 3D cube (filled faces) that spins and bounces — Level 1: flat shading.
 //
-// Sobre cube.c agrega:
-//  - Caras rellenas con fill_triangle (cada scanline = 1 comando color()).
-//  - BACKFACE CULLING: se calcula el área con signo del triángulo proyectado;
-//    si la cara mira para atrás se descarta. En un objeto CONVEXO (el cubo) esto
-//    es exacto y gratis: las caras visibles nunca se tapan entre sí, así que NO
-//    hace falta ni ordenar (painter's) ni Z-buffer.
-//  - Borrado con UN solo rectángulo de fondo sobre la posición anterior.
+// On top of cube.c it adds:
+//  - Filled faces with fill_triangle (each scanline = 1 color() command).
+//  - BACKFACE CULLING: the signed area of the projected triangle is computed;
+//    if the face points away it is discarded. On a CONVEX object (the cube)
+//    this is exact and free: visible faces never cover each other, so there's
+//    NO need for sorting (painter's) or a Z-buffer.
+//  - Erasing with ONE background rectangle over the previous position.
 //
-// Compilar:  ccrisc -o cube_solid.s lib/rrm.c examples/cube_solid.c
+// Compile:  ccrisc -o cube_solid.s lib/rrm.c examples/cube_solid.c
 void main(void) {
-    int vx[8]; int vy[8]; int vz[8];        // vértices (Q7, se van rotando)
-    int sx[8]; int sy[8];                   // proyección en pantalla
-    int fq0[6]; int fq1[6]; int fq2[6]; int fq3[6];  // 6 caras (quads)
-    int fcol[6];                            // color por cara
-    // Estado en MEMORIA (no en registros) para dejar registros libres al hacer
-    // inline de fill_triangle:
-    //   [0]=cx [1]=cy [2]=dvx [3]=dvy   [4..7]= bounding box previo (x0,y0,x1,y1)
+    int vx[8]; int vy[8]; int vz[8];        // vertices (Q7, rotated over time)
+    int sx[8]; int sy[8];                   // on-screen projection
+    int fq0[6]; int fq1[6]; int fq2[6]; int fq3[6];  // 6 faces (quads)
+    int fcol[6];                            // color per face
+    // State in MEMORY (not in registers) to leave registers free when
+    // inlining fill_triangle:
+    //   [0]=cx [1]=cy [2]=dvx [3]=dvy   [4..7]= previous bounding box (x0,y0,x1,y1)
     int st[8];
     int i;
 
-    // --- vértices del cubo (±50 mundo -> ±6400 en Q7) ---
+    // --- cube vertices (±50 world -> ±6400 in Q7) ---
     vx[0]=0-6400; vy[0]=0-6400; vz[0]=0-6400;
     vx[1]=6400;   vy[1]=0-6400; vz[1]=0-6400;
     vx[2]=6400;   vy[2]=6400;   vz[2]=0-6400;
@@ -30,37 +30,37 @@ void main(void) {
     vx[6]=6400;   vy[6]=6400;   vz[6]=6400;
     vx[7]=0-6400; vy[7]=6400;   vz[7]=6400;
 
-    // --- 6 caras, cada una 4 vértices con giro consistente hacia afuera ---
-    fq0[0]=4; fq1[0]=5; fq2[0]=6; fq3[0]=7;   // frente (z+)
-    fq0[1]=0; fq1[1]=3; fq2[1]=2; fq3[1]=1;   // atrás  (z-)
-    fq0[2]=1; fq1[2]=2; fq2[2]=6; fq3[2]=5;   // derecha (x+)
-    fq0[3]=0; fq1[3]=4; fq2[3]=7; fq3[3]=3;   // izquierda (x-)
-    fq0[4]=0; fq1[4]=1; fq2[4]=5; fq3[4]=4;   // abajo (y-)
-    fq0[5]=3; fq1[5]=7; fq2[5]=6; fq3[5]=2;   // arriba (y+)
+    // --- 6 faces, each with 4 vertices wound consistently outwards ---
+    fq0[0]=4; fq1[0]=5; fq2[0]=6; fq3[0]=7;   // front (z+)
+    fq0[1]=0; fq1[1]=3; fq2[1]=2; fq3[1]=1;   // back  (z-)
+    fq0[2]=1; fq1[2]=2; fq2[2]=6; fq3[2]=5;   // right (x+)
+    fq0[3]=0; fq1[3]=4; fq2[3]=7; fq3[3]=3;   // left (x-)
+    fq0[4]=0; fq1[4]=1; fq2[4]=5; fq3[4]=4;   // bottom (y-)
+    fq0[5]=3; fq1[5]=7; fq2[5]=6; fq3[5]=2;   // top (y+)
 
-    fcol[0]=3840;  // 0xF00 rojo
-    fcol[1]=240;   // 0x0F0 verde
-    fcol[2]=15;    // 0x00F azul
-    fcol[3]=4080;  // 0xFF0 amarillo
+    fcol[0]=3840;  // 0xF00 red
+    fcol[1]=240;   // 0x0F0 green
+    fcol[2]=15;    // 0x00F blue
+    fcol[3]=4080;  // 0xFF0 yellow
     fcol[4]=3855;  // 0xF0F magenta
     fcol[5]=255;   // 0x0FF cyan
 
-    // TAMAÑO DEL CUBO: lo fija la distancia focal del paso 4 (la constante 75).
-    // Súbela para agrandarlo, bájala para achicarlo — y ajusta a la vez los
-    // límites de rebote del paso 3, que tienen que dejarle sitio para entrar
-    // entero. Con 75 el cubo ocupa ~40x40 px de los 320x240 del framebuffer.
+    // CUBE SIZE: set by the focal distance in step 4 (the constant 75).
+    // Raise it to make the cube bigger, lower it to shrink it — and adjust the
+    // bounce limits of step 3 at the same time, which must leave it room to fit
+    // whole. With 75 the cube takes ~40x40 px of the 320x240 framebuffer.
     st[0]=160; st[1]=120; st[2]=2; st[3]=1;
-    st[4]=140; st[5]=100; st[6]=180; st[7]=140;   // bbox inicial a borrar
+    st[4]=140; st[5]=100; st[6]=180; st[7]=140;   // initial bbox to erase
 
     while (1) {
-        // 0) una iteración por frame real: sin esto el cubo gira a
-        //    cientos de vueltas por segundo y el borrado parpadea.
+        // 0) one iteration per real frame: without this the cube spins
+        //    hundreds of turns per second and the erase flickers.
         wait_vsync();
 
-        // 1) borrar el cubo anterior: UN rectángulo con su bounding box exacto
+        // 1) erase the previous cube: ONE rectangle with its exact bounding box
         color(st[4], st[5], st[6] - st[4], st[7] - st[5], 0);
 
-        // 2) rotar cada vértice (Y luego X) por un ángulo fijo (Q14 ~2°)
+        // 2) rotate every vertex (Y then X) by a fixed angle (Q14 ~2°)
         for (i = 0; i < 8; i = i + 1) {
             int x = vx[i]; int y = vy[i]; int z = vz[i];
             int nx = (x * 16374 - z * 572) >> 14;
@@ -72,10 +72,10 @@ void main(void) {
             vx[i] = x; vy[i] = y; vz[i] = z;
         }
 
-        // 3) rebote del centro. El cubo mide ~±21 px, pero la perspectiva lo
-        //    engorda hasta ~±26 según qué vértices queden cerca de la cámara,
-        //    así que los límites reservan 30 px de margen. El centro recorre
-        //    260 px en X y 180 en Y de los 320x240 del framebuffer.
+        // 3) bounce the center. The cube measures ~±21 px, but perspective
+        //    swells it up to ~±26 depending on which vertices are close to the camera,
+        //    so the limits keep a 30 px margin. The center travels 260 px in X and
+        //    180 in Y of the 320x240 framebuffer.
         st[0] = st[0] + st[2];
         st[1] = st[1] + st[3];
         if (st[0] < 30)  st[2] = 2;
@@ -83,8 +83,8 @@ void main(void) {
         if (st[1] < 30)  st[3] = 1;
         if (st[1] > 210) st[3] = 0 - 1;
 
-        // 4) proyección en perspectiva + bounding box real.
-        // Va en un bloque para que bx0..by1 liberen sus registros antes de dibujar.
+        // 4) perspective projection + real bounding box.
+        // It goes in a block so bx0..by1 free their registers before drawing.
         {
             int bx0 = 9999; int bx1 = 0 - 9999;
             int by0 = 9999; int by1 = 0 - 9999;
@@ -99,7 +99,7 @@ void main(void) {
                 if (py < by0) by0 = py;
                 if (py > by1) by1 = py;
             }
-            // recortar a pantalla (color() no admite coordenadas negativas)
+            // clip to the screen (color() doesn't accept negative coordinates)
             if (bx0 < 0) bx0 = 0;
             if (by0 < 0) by0 = 0;
             if (bx1 > 319) bx1 = 319;
@@ -107,19 +107,19 @@ void main(void) {
             st[4] = bx0; st[5] = by0; st[6] = bx1; st[7] = by1;
         }
 
-        // 5) dibujar las caras visibles (backface culling por área con signo)
+        // 5) draw the visible faces (backface culling by signed area)
         for (i = 0; i < 6; i = i + 1) {
             int a = fq0[i]; int b = fq1[i]; int c = fq2[i];
             if (((sx[b]-sx[a]) * (sy[c]-sy[a]) - (sx[c]-sx[a]) * (sy[b]-sy[a])) < 0) {
                 fill_triangle(sx[a],sy[a], sx[b],sy[b], sx[c],sy[c], fcol[i]);
-                b = fq3[i];   // reusamos b como 4to vértice (ahorra un registro)
+                b = fq3[i];   // reuse b as the 4th vertex (saves a register)
                 fill_triangle(sx[a],sy[a], sx[c],sy[c], sx[b],sy[b], fcol[i]);
             }
         }
 
-        // (Aquí había un bucle de retardo porque la FIFO llena descartaba
-        // comandos en silencio. Ya no hace falta: la CPU se congela cuando la
-        // FIFO está llena y reintenta, así que no se pierde ningún dibujo.
-        // El ritmo lo marca el wait_vsync() del paso 0.)
+        // (There used to be a delay loop here because a full FIFO silently dropped
+        // commands. It's no longer needed: the CPU freezes when the FIFO is full
+        // and retries, so no drawing is lost.
+        // The pace is set by the wait_vsync() of step 0.)
     }
 }

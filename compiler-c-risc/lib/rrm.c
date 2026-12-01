@@ -1,53 +1,53 @@
-// rrm.c — librería estándar de gráficos del Retro RISC Machine.
+// rrm.c — standard graphics library of the Retro RISC Machine.
 //
-// Se construye ENCIMA del único intrínseco de hardware, color(x,y,w,h,c), que
-// emite la instrucción `color` de la GPU. Todo lo de aquí es C normal: se
-// compila JUNTO con tu programa y solo se incluye lo que uses.
+// Built ON TOP of the only hardware intrinsic, color(x,y,w,h,c), which emits
+// the GPU's `color` instruction. Everything here is plain C: it's compiled
+// TOGETHER with your program and only what you use gets included.
 //
 //   ccrisc -o game.s lib/rrm.c game.c
 //
-// Intrínsecos que provee el compilador (no están aquí): color(), wait_vsync(), halt().
+// Intrinsics provided by the compiler (not defined here): color(), wait_vsync(), halt().
 
-// -------- utilidades --------
+// -------- utilities --------
 int iabs(int v) {
     if (v < 0) return 0 - v;
     return v;
 }
 
-// -------- primitivas de dibujo --------
+// -------- drawing primitives --------
 
-// Rectángulo relleno en (x,y) de tamaño (w+1) x (h+1), color RGB444.
+// Filled rectangle at (x,y) of size (w+1) x (h+1), RGB444 color.
 void draw_rect(int x, int y, int w, int h, int c) {
     color(x, y, w, h, c);
 }
 
-// Un pixel.
+// A single pixel.
 void pixel(int x, int y, int c) {
     color(x, y, 0, 0, c);
 }
 
-// Línea horizontal de `len` pixeles.
+// Horizontal line of `len` pixels.
 void hline(int x, int y, int len, int c) {
     color(x, y, len - 1, 0, c);
 }
 
-// Línea vertical de `len` pixeles.
+// Vertical line of `len` pixels.
 void vline(int x, int y, int len, int c) {
     color(x, y, 0, len - 1, c);
 }
 
-// Llena toda la pantalla (320x240).
+// Fills the whole screen (320x240).
 void fill_screen(int c) {
     color(0, 0, 319, 239, c);
 }
 
-// Triángulo RELLENO por scanlines.
+// FILLED triangle, by scanlines.
 //
-// Clave: cada línea horizontal del relleno es UN solo comando color() que la GPU
-// pinta entera. Un triángulo de altura H = ~H comandos (no H*W). Por eso rellenar
-// sale más barato que dibujar el contorno con Bresenham (1 comando por pixel).
+// Key point: each horizontal line of the fill is ONE color() command that the
+// GPU paints whole. A triangle of height H = ~H commands (not H*W). That's why
+// filling is cheaper than drawing the outline with Bresenham (1 command per pixel).
 //
-// Para cada scanline se intersecan las 3 aristas y se pinta de minx a maxx.
+// For each scanline the 3 edges are intersected and it paints from minx to maxx.
 void fill_triangle(int x0, int y0, int x1, int y1, int x2, int y2, int c) {
     int ymin = y0; if (y1 < ymin) ymin = y1; if (y2 < ymin) ymin = y2;
     int ymax = y0; if (y1 > ymax) ymax = y1; if (y2 > ymax) ymax = y2;
@@ -59,19 +59,19 @@ void fill_triangle(int x0, int y0, int x1, int y1, int x2, int y2, int c) {
         int minx = 99999;
         int maxx = 0 - 99999;
         int xx;
-        // arista 0-1 (se saltea si es horizontal: no aporta intersección)
+        // edge 0-1 (skipped if horizontal: it gives no intersection)
         if (y0 != y1 && ((y >= y0 && y <= y1) || (y >= y1 && y <= y0))) {
             xx = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
             if (xx < minx) minx = xx;
             if (xx > maxx) maxx = xx;
         }
-        // arista 1-2
+        // edge 1-2
         if (y1 != y2 && ((y >= y1 && y <= y2) || (y >= y2 && y <= y1))) {
             xx = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
             if (xx < minx) minx = xx;
             if (xx > maxx) maxx = xx;
         }
-        // arista 2-0
+        // edge 2-0
         if (y2 != y0 && ((y >= y2 && y <= y0) || (y >= y0 && y <= y2))) {
             xx = x2 + (y - y2) * (x0 - x2) / (y0 - y2);
             if (xx < minx) minx = xx;
@@ -79,13 +79,13 @@ void fill_triangle(int x0, int y0, int x1, int y1, int x2, int y2, int c) {
         }
         if (minx < 0) minx = 0;
         if (maxx > 319) maxx = 319;
-        if (minx <= maxx) color(minx, y, maxx - minx, 0, c);   // span = 1 comando
+        if (minx <= maxx) color(minx, y, maxx - minx, 0, c);   // span = 1 command
         y = y + 1;
     }
 }
 
-// Línea de cualquier ángulo (Bresenham). Pinta con color() directo (en vez de
-// pixel()) para no apilar otra capa de inline en máquinas con pocos registros.
+// Line at any angle (Bresenham). Paints with color() directly (instead of
+// pixel()) to avoid stacking another layer of inlining on a machine with few registers.
 void line(int x0, int y0, int x1, int y1, int c) {
     int dx = iabs(x1 - x0);
     int dy = iabs(y1 - y0);

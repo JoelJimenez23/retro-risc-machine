@@ -29,7 +29,7 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-LIB := lib/rrm.c    # librería estándar (se compila junto a cada programa)
+LIB := lib/rrm.c    # standard library (compiled together with every program)
 
 # Compile every example (with the library) to build/<name>.s
 test: $(CCRISC)

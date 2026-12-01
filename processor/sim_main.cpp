@@ -24,8 +24,8 @@
 
 #define PRESENT_ON_VSYNC 0
 
-// Framebuffer del SoC (320x240) y ventana (640x480). El SoC hace pixel doubling
-// hacia el VGA; aquí basta con estirar la textura al presentar.
+// SoC framebuffer (320x240) and window (640x480). The SoC does pixel doubling
+// towards the VGA; here it's enough to stretch the texture when presenting.
 static constexpr int FB_WIDTH  = 320;
 static constexpr int FB_HEIGHT = 240;
 static constexpr int WIN_WIDTH  = 640;

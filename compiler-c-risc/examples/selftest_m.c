@@ -1,15 +1,15 @@
-// Autotest de la extensión RV32M (mul / div / rem) sobre el hardware.
+// Self-test of the RV32M extension (mul / div / rem) on the hardware.
 //
-// Las unidades son MULTICICLO y congelan la CPU con `stall`, así que este
-// programa también ejerce el camino de stall: PC congelado, escritura del banco
-// de registros retenida, y la imem síncrona manteniendo la instrucción.
+// The units are MULTI-CYCLE and freeze the CPU with `stall`, so this program
+// also exercises the stall path: frozen PC, register-file write held back,
+// and the synchronous imem holding the instruction.
 //
-// Salida: una rejilla de 16 casillas de 40x40 en el borde superior, una por
-// test. VERDE = pasa, ROJO = falla. El resto de la pantalla queda azul oscuro
-// si TODOS pasan y magenta si alguno falla.
+// Output: a row of 16 squares of 20x20 along the top edge, one per test.
+// GREEN = pass, RED = fail. The rest of the screen stays dark blue if ALL
+// pass, and magenta if any fails.
 //
-// Los operandos salen de un array para que el compilador no pueda plegarlos a
-// una constante: lo que se comprueba es la unidad, no el codegen.
+// The operands come from an array so the compiler can't fold them into a
+// constant: what gets tested is the unit, not the codegen.
 //
 //   ccrisc -o selftest_m.s lib/rrm.c examples/selftest_m.c
 void main(void) {
@@ -35,9 +35,9 @@ void main(void) {
     a[10]=100;        b[10]=0-7;        want[10]=2;          op[10]=2;
     a[11]=0-100;      b[11]=0-7;        want[11]=0-2;        op[11]=2;
 
-    // casos especiales de la spec RISC-V
-    a[12]=1;          b[12]=0;          want[12]=0-1;        op[12]=1;   // div por cero -> -1
-    a[13]=5;          b[13]=0;          want[13]=5;          op[13]=2;   // rem por cero -> a
+    // special cases from the RISC-V spec
+    a[12]=1;          b[12]=0;          want[12]=0-1;        op[12]=1;   // div by zero -> -1
+    a[13]=5;          b[13]=0;          want[13]=5;          op[13]=2;   // rem by zero -> a
 
     fails = 0;
     for (i = 0; i < n; i = i + 1) {
@@ -47,14 +47,14 @@ void main(void) {
         if (op[i] == 2) { got = a[i] % b[i]; }
 
         if (got == want[i]) {
-            draw_rect(i * 20, 0, 19, 19, 240);       // 0x0F0 verde
+            draw_rect(i * 20, 0, 19, 19, 240);       // 0x0F0 green
         } else {
-            draw_rect(i * 20, 0, 19, 19, 3840);      // 0xF00 rojo
+            draw_rect(i * 20, 0, 19, 19, 3840);      // 0xF00 red
             fails = fails + 1;
         }
     }
 
-    // Fondo: azul oscuro si todo pasa, magenta si algo falla.
+    // Background: dark blue if everything passes, magenta if anything fails.
     if (fails == 0) {
         draw_rect(0, 20, 319, 219, 1);               // 0x001
     } else {

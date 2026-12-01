@@ -1,29 +1,29 @@
 `timescale 1ns / 1ps
 // ---------------------------------------------------------------------------
-// Retro RISC Machine — envoltorio de placa para la Terasic DE1-SoC
+// Retro RISC Machine — board wrapper for the Terasic DE1-SoC
 // (Cyclone V 5CSEMA5F31C6).
 //
-// Solo adapta pines y relojes: toda la máquina está en ../top.v, con los mismos
-// parámetros que usa el simulador Verilator.
+// It only adapts pins and clocks: the whole machine is in ../../top.v, with the
+// same parameters the Verilator simulator uses.
 //
 //   CLOCK_50 ──/2──▶ clk25 ──▶ SoC ──▶ hsync/vsync/rgb444 ──▶ ADV7123 ──▶ VGA
 //
-// Reloj: el barrido VGA 640x480@60 pide 25.175 MHz. Aquí se genera 25.000 MHz
-// dividiendo CLOCK_50 entre 2 con un biestable, sin PLL: el error es del 0.7%,
-// dentro de la tolerancia de cualquier monitor VGA, y evita tener que generar
-// IP de Quartus para poder compilar el proyecto tal cual. Si prefieres exactitud
-// puedes sustituir clk25 por la salida de un ALTPLL a 25.175 MHz sin tocar nada
-// más (el SoC solo necesita que su reloj sea el pixel clock, VGA_DIV=1).
+// Clock: the 640x480@60 VGA scan asks for 25.175 MHz. Here 25.000 MHz are made
+// by dividing CLOCK_50 by 2 with a flip-flop, no PLL: the error is 0.7%,
+// within any VGA monitor's tolerance, and it avoids having to generate
+// Quartus IP to compile the project as is. If you want exactness you can
+// replace clk25 with the output of an ALTPLL at 25.175 MHz without touching
+// anything else (the SoC only needs its clock to be the pixel clock, VGA_DIV=1).
 //
-// Color: el SoC produce RGB444 y el DAC de la placa toma 8 bits por canal, así
-// que cada nibble se replica ({n,n}) para estirarlo a 0..255 conservando el
-// blanco (0xF -> 0xFF).
+// Color: the SoC produces RGB444 and the board's DAC takes 8 bits per channel,
+// so each nibble is replicated ({n,n}) to stretch it to 0..255 while keeping
+// white white (0xF -> 0xFF).
 // ---------------------------------------------------------------------------
 module de1soc_top (
     input  wire        CLOCK_50,
 
-    input  wire [3:0]  KEY,        // pulsadores, activos en BAJO
-    input  wire [9:0]  SW,         // sin usar por ahora
+    input  wire [3:0]  KEY,        // push-buttons, active LOW
+    input  wire [9:0]  SW,         // unused for now
     output wire [9:0]  LEDR,
 
     // VGA (DAC ADV7123)
@@ -38,15 +38,15 @@ module de1soc_top (
 );
 
     // ----------------------------------------------------------------------
-    // Reloj de píxel: 50 MHz / 2 = 25 MHz. Todo el SoC vive en este dominio.
+    // Pixel clock: 50 MHz / 2 = 25 MHz. The whole SoC lives in this domain.
     // ----------------------------------------------------------------------
     reg clk25 = 1'b0;
     always @(posedge CLOCK_50)
         clk25 <= ~clk25;
 
     // ----------------------------------------------------------------------
-    // Reset: KEY[0] (activo en bajo) sincronizado, más un reset de arranque de
-    // 256 ciclos para que las memorias y la FSM de la GPU partan limpias.
+    // Reset: KEY[0] (active low) synchronized, plus a 256-cycle power-on reset
+    // so the memories and the GPU FSM start clean.
     // ----------------------------------------------------------------------
     reg [1:0] key0_sync = 2'b00;
     reg [7:0] por       = 8'hFF;
@@ -59,7 +59,7 @@ module de1soc_top (
     wire reset = key0_sync[1] | (por != 8'd0);
 
     // ----------------------------------------------------------------------
-    // El SoC
+    // The SoC
     // ----------------------------------------------------------------------
     wire        hsync;
     wire        vsync;
@@ -69,11 +69,11 @@ module de1soc_top (
     top #(
         .SCREEN_W   (320),
         .SCREEN_H   (240),
-        .PIX_SCALE  (2),        // 320x240 -> barrido 640x480
+        .PIX_SCALE  (2),        // 320x240 -> 640x480 scan
         .IMEM_WORDS (4096),
         .DMEM_WORDS (1024),
         .FIFO_DEPTH (64),
-        .VGA_DIV    (1),        // el reloj del sistema YA es el pixel clock
+        .VGA_DIV    (1),        // the system clock ALREADY is the pixel clock
         .PROG_FILE  ("memfile.dat")
     ) soc (
         .clk      (clk25),
@@ -85,7 +85,7 @@ module de1soc_top (
     );
 
     // ----------------------------------------------------------------------
-    // Salida al DAC de vídeo
+    // Output to the video DAC
     // ----------------------------------------------------------------------
     wire [3:0] r4 = rgb[11:8];
     wire [3:0] g4 = rgb[7:4];
@@ -97,25 +97,25 @@ module de1soc_top (
 
     assign VGA_HS      = hsync;
     assign VGA_VS      = vsync;
-    assign VGA_BLANK_N = video_on;      // el DAC pone negro cuando está en bajo
-    assign VGA_SYNC_N  = 1'b0;          // sync-on-green desactivado
+    assign VGA_BLANK_N = video_on;      // the DAC outputs black while this is low
+    assign VGA_SYNC_N  = 1'b0;          // sync-on-green disabled
 
-    // Reloj del DAC invertido: así su flanco de muestreo cae en mitad del píxel
-    // en lugar de justo sobre la transición de los datos.
+    // Inverted DAC clock: this way its sampling edge falls in the middle of the
+    // pixel instead of right on the data transition.
     assign VGA_CLK = ~clk25;
 
     // ----------------------------------------------------------------------
-    // LEDs de diagnóstico para el bring-up:
-    //   LEDR[7:0] = contador de frames  -> si parpadean, el barrido VGA corre
-    //   LEDR[8]   = reset activo
-    //   LEDR[9]   = zona visible (queda encendido a media luz si hay vídeo)
+    // Diagnostic LEDs for bring-up:
+    //   LEDR[7:0] = frame counter  -> if they blink, the VGA scan is running
+    //   LEDR[8]   = reset active
+    //   LEDR[9]   = visible area (stays on at half brightness if there's video)
     // ----------------------------------------------------------------------
     reg [7:0] frames = 8'd0;
     reg       vsync_d = 1'b1;
 
     always @(posedge clk25) begin
         vsync_d <= vsync;
-        if (vsync_d && !vsync) frames <= frames + 8'd1;   // flanco de bajada = frame nuevo
+        if (vsync_d && !vsync) frames <= frames + 8'd1;   // falling edge = new frame
     end
 
     assign LEDR = {video_on, reset, frames};

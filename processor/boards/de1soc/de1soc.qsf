@@ -1,12 +1,12 @@
 # ---------------------------------------------------------------------------
-# Retro RISC Machine — proyecto Quartus para la Terasic DE1-SoC
+# Retro RISC Machine — Quartus project for the Terasic DE1-SoC
 #
-#   Dispositivo: Cyclone V 5CSEMA5F31C6 (el de la DE1-SoC estándar)
+#   Device:      Cyclone V 5CSEMA5F31C6 (the standard DE1-SoC's)
 #   Top level:   de1soc_top
 #
-# Los pines son los del "golden top" de Terasic para la DE1-SoC. Compáralos con
-# el DE1_SoC.qsf del System CD de TU revisión de placa antes de programar: si
-# alguna asignación no coincide, la de Terasic manda.
+# The pins are those of Terasic's "golden top" for the DE1-SoC. Compare them
+# against the DE1_SoC.qsf on YOUR board revision's System CD before
+# programming: if any assignment differs, Terasic's wins.
 # ---------------------------------------------------------------------------
 
 set_global_assignment -name FAMILY "Cyclone V"
@@ -15,23 +15,23 @@ set_global_assignment -name TOP_LEVEL_ENTITY de1soc_top
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 20.1
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 
-# --- Fuentes -----------------------------------------------------------------
+# --- Sources -----------------------------------------------------------------
 set_global_assignment -name VERILOG_FILE de1soc_top.v
 set_global_assignment -name VERILOG_FILE ../../top.v
 set_global_assignment -name SDC_FILE de1soc.sdc
 
-# --- Ajustes generales -------------------------------------------------------
-# Los pines sin usar en ALTO-Z: la DE1-SoC comparte pines con la HPS y el resto
-# de periféricos; dejarlos como salidas a tierra puede pelearse con ellos.
+# --- General settings --------------------------------------------------------
+# Unused pins as HIGH-Z: the DE1-SoC shares pins with the HPS and the other
+# peripherals; leaving them as outputs driven to ground could fight them.
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
 set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVTTL"
 set_global_assignment -name CYCLONEII_RESERVE_NCEO_AFTER_CONFIGURATION "USE AS REGULAR IO"
 
-# --- Reloj -------------------------------------------------------------------
+# --- Clock -------------------------------------------------------------------
 set_location_assignment PIN_AF14 -to CLOCK_50
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to CLOCK_50
 
-# --- Pulsadores (activos en bajo) --------------------------------------------
+# --- Push-buttons (active low) ------------------------------------------------
 set_location_assignment PIN_AA14 -to KEY[0]
 set_location_assignment PIN_AA15 -to KEY[1]
 set_location_assignment PIN_W15  -to KEY[2]
@@ -41,7 +41,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to KEY[1]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to KEY[2]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to KEY[3]
 
-# --- Interruptores -----------------------------------------------------------
+# --- Switches ----------------------------------------------------------------
 set_location_assignment PIN_AB12 -to SW[0]
 set_location_assignment PIN_AC12 -to SW[1]
 set_location_assignment PIN_AF9  -to SW[2]
@@ -63,7 +63,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[8]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[9]
 
-# --- LEDs rojos --------------------------------------------------------------
+# --- Red LEDs ----------------------------------------------------------------
 set_location_assignment PIN_V16 -to LEDR[0]
 set_location_assignment PIN_W16 -to LEDR[1]
 set_location_assignment PIN_V17 -to LEDR[2]

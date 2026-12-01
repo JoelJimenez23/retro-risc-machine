@@ -1,5 +1,5 @@
-# Salida de ./rrm (programas compilados, imágenes de simulación)
+# Output of ./rrm (compiled programs, simulation images)
 /out/
 
-# Ensamblador intermedio suelto en la raíz: genéralo en out/ o en tu scratch
+# Stray intermediate assembly at the root: generate it in out/ or elsewhere
 /*.s

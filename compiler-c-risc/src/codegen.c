@@ -9,7 +9,7 @@
 /* ------------------------------------------------------------------ *
  * Target limits (this CPU)
  * ------------------------------------------------------------------ */
-#define DATA_WORDS   1024    /* dmem: RAM[0:1023]  (MLAB en la DE1-SoC) */
+#define DATA_WORDS   1024    /* dmem: RAM[0:1023]  (MLAB on the board) */
 #define INSTR_LIMIT  4096    /* imem: RAM[0:4095]  (13 M10K)            */
 #define MAX_INLINE   16      /* recursion / nesting guard */
 
@@ -336,10 +336,10 @@ static const Func *find_func(Cg *cg, const char *name) {
 }
 
 static Val gen_call(Cg *cg, Expr *e, int want_result) {
-    /* --- intrínsecos (única forma de llegar al hardware) --- */
-    /* color(x, y, w, h, c): emite la instrucción `color` de la GPU. Todo lo
-     * demás (draw_rect, pixel, line, ...) se construye ENCIMA de esto, en una
-     * librería en C (lib/rrm.c), no en el compilador. */
+    /* --- intrinsics (the only way to reach the hardware) --- */
+    /* color(x, y, w, h, c): emits the GPU's `color` instruction. Everything
+     * else (draw_rect, pixel, line, ...) is built ON TOP of this, in a C
+     * library (lib/rrm.c), not in the compiler. */
     if (strcmp(e->name, "color") == 0) {
         if (e->arg_count != 5) cg_error(cg, e->line, "color(x, y, w, h, c) needs 5 arguments");
         gen_color(cg, e, e->arg_count);
@@ -351,8 +351,8 @@ static Val gen_call(Cg *cg, Expr *e, int want_result) {
     }
     if (strcmp(e->name, "wait_vsync") == 0) {
         /* Block until the VGA starts a new frame. The vsync bit is exposed at
-         * memory address 0x00010000; we wait for a low-then-high transition
-         * (one rising edge = one frame). */
+         * memory address 0x00010000; we wait while it is high, then while it
+         * is low, so we leave on a rising edge (one rising edge = one frame). */
         if (e->arg_count != 0) cg_error(cg, e->line, "wait_vsync() takes no arguments");
         int a  = tmp_alloc(cg);
         int v  = tmp_alloc(cg);

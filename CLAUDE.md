@@ -17,10 +17,10 @@ the root [`rrm`](rrm) script, write their own programs in
 [`docs/`](docs/README.md) (one doc per abstraction level, plus exercises).
 Keep `rrm`, the docs and the board flow in sync when changing commands or paths.
 
-Student-facing material is in **English**: `rrm` and its tools' output, the
-root `README.md`, `PIPELINE.md`, `docs/`, the board and architecture READMEs,
-and `playground/`. Comments inside the RTL, `.qsf`/`.sdc` and the compilers'
-sources are still a mix of English and Spanish.
+Everything in the repo is in **English** — `rrm` and its tools' output, all
+documentation, and the comments inside the RTL, `.qsf`/`.sdc`, the compilers,
+the library and the examples — because students edit these files and need to
+read them. Keep new text and comments in English.
 
 **The board is the target; the simulator is the test bench.** Both use the same
 `top.v` with the same parameters, so a change verified in simulation is a change
@@ -233,5 +233,4 @@ small root `.gitignore` for `out/` and root-level `*.s`. A `.s` written to
 `processor/` still shows up as untracked — send intermediates to `out/` or
 elsewhere. `processor/memfile.dat` is the default program image and
 is not ignored.
-Code comments are a mix of English and Spanish — match the file you're editing.
-Documentation is English.
+Code comments and documentation are English.
